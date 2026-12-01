@@ -53,6 +53,9 @@ public class OrderService {
 
     public Optional<OrderDto> cancel(final UUID id) {
         return orders.findById(id).map(order -> {
+            if (order.status() == com.acme.shop.orders.order.internal.OrderStatus.CANCELLED) {
+                return toDto(order);
+            }
             order.cancel();
             events.publishEvent(new OrderCancelled(UUID.randomUUID(), order.id(), clock.instant()));
             return toDto(order);
