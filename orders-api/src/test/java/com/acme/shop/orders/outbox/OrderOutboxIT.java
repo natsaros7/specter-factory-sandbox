@@ -3,6 +3,7 @@ package com.acme.shop.orders.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.acme.shop.events.OrderCancelled;
 import com.acme.shop.events.OrderPlaced;
 import com.acme.shop.orders.order.OrderDto;
 import com.acme.shop.orders.order.OrderLineDto;
@@ -86,6 +87,13 @@ class OrderOutboxIT {
                 .toList();
     }
 
+    private List<Attempt> cancelledAttemptsFor(final UUID orderId) {
+        return sink.attempts.stream()
+                .filter(a ->
+                        a.event() instanceof OrderCancelled c && c.orderId().equals(orderId))
+                .toList();
+    }
+
     private int incompleteFor(final UUID orderId) {
         final Integer n = jdbc.queryForObject(
                 "select count(*) from orders.event_publication where completion_date is null"
@@ -134,6 +142,24 @@ class OrderOutboxIT {
         await().untilAsserted(() -> assertThat(attemptsFor(event.orderId())).hasSize(2));
         final List<Attempt> attempts = attemptsFor(event.orderId());
         assertThat(attempts).extracting(Attempt::eventId).containsOnly(event.eventId());
+    }
+
+    @Test
+    void should_publishOneOrderCancelled_when_orderIsCancelledTwice() {
+        sink.failing = false;
+        final UUID orderId = place().id();
+
+        final OrderDto first = orders.cancel(orderId).orElseThrow();
+
+        assertThat(first.status()).isEqualTo("CANCELLED");
+        await().untilAsserted(() -> assertThat(cancelledAttemptsFor(orderId)).hasSize(1));
+
+        final OrderDto second = orders.cancel(orderId).orElseThrow();
+
+        assertThat(second.status()).isEqualTo("CANCELLED");
+        // Base code publishes a fresh eventId on every call, so a second event would show up here.
+        await().pollDelay(java.time.Duration.ofMillis(500))
+                .untilAsserted(() -> assertThat(cancelledAttemptsFor(orderId)).hasSize(1));
     }
 
     @Test
