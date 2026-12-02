@@ -24,14 +24,21 @@ public class OrderService {
     private final OrderRepository orders;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final CurrencyPolicy currencies;
 
-    public OrderService(final OrderRepository orders, final ApplicationEventPublisher events, final Clock clock) {
+    public OrderService(
+            final OrderRepository orders,
+            final ApplicationEventPublisher events,
+            final Clock clock,
+            final CurrencyPolicy currencies) {
         this.orders = orders;
         this.events = events;
         this.clock = clock;
+        this.currencies = currencies;
     }
 
     public OrderDto place(final PlaceOrderCommand command) {
+        currencies.require(command.currency());
         final List<OrderLineEntity> lines = command.lines().stream()
                 .map(l -> new OrderLineEntity(l.sku(), l.quantity(), l.unitPriceCents()))
                 .toList();

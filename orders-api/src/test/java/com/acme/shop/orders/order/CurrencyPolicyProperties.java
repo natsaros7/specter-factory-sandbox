@@ -1,4 +1,4 @@
-package com.acme.shop.orders.order.rest;
+package com.acme.shop.orders.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -14,10 +14,8 @@ import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.AlphaChars;
 import net.jqwik.api.constraints.StringLength;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
-/** Lesson 2026-11-03: an unknown currency answers 422, never 400. */
+/** Lesson 2026-11-03: an unknown currency is refused with UnknownCurrencyException (REST maps it to 422, never 400). */
 class CurrencyPolicyProperties {
 
     private static final Set<String> ACCEPTED = Set.of("EUR", "USD", "GBP");
@@ -30,13 +28,13 @@ class CurrencyPolicyProperties {
     }
 
     @Property
-    void should_reject422UnknownCurrency_when_threeLetterCodeIsNotAccepted(
+    void should_rejectUnknownCurrency_when_threeLetterCodeIsNotAccepted(
             @ForAll @AlphaChars @StringLength(3) final String code) {
         Assume.that(!ACCEPTED.contains(code));
-        assertThatThrownBy(() -> policy.require(code)).isInstanceOfSatisfying(ResponseStatusException.class, e -> {
-            assertThat(e.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
-            assertThat(e.getReason()).isEqualTo(ErrorCode.UNKNOWN_CURRENCY.name());
-        });
+        assertThatThrownBy(() -> policy.require(code))
+                .isInstanceOfSatisfying(
+                        UnknownCurrencyException.class,
+                        e -> assertThat(e.getMessage()).isEqualTo(ErrorCode.UNKNOWN_CURRENCY.name()));
     }
 
     @Provide

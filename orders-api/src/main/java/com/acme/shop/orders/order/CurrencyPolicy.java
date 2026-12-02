@@ -1,10 +1,7 @@
-package com.acme.shop.orders.order.rest;
+package com.acme.shop.orders.order;
 
-import com.acme.shop.errors.ErrorCode;
 import java.util.Set;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 
 @Component
 public class CurrencyPolicy {
@@ -13,7 +10,7 @@ public class CurrencyPolicy {
 
     public void require(final String currency) {
         if (!ACCEPTED.contains(currency)) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, ErrorCode.UNKNOWN_CURRENCY.name());
+            throw new UnknownCurrencyException();
         }
     }
 }

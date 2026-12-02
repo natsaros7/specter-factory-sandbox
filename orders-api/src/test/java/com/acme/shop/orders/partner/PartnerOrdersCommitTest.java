@@ -71,10 +71,14 @@ class PartnerOrdersCommitTest {
     }
 
     private static PlaceOrderRequest place(final String partnerId, final int quantity) {
+        return place(partnerId, quantity, "EUR");
+    }
+
+    private static PlaceOrderRequest place(final String partnerId, final int quantity, final String currency) {
         return PlaceOrderRequest.newBuilder()
                 .setPartnerId(partnerId)
                 .setTimestamp(1_700_000_000L)
-                .setCurrency("EUR")
+                .setCurrency(currency)
                 .addLines(
                         Line.newBuilder().setSku("SKU-1").setQuantity(quantity).setUnitPriceCents(1250))
                 .build();
@@ -142,6 +146,19 @@ class PartnerOrdersCommitTest {
         stub.placeOrder(place(PARTNER, 0), observed);
 
         assertThat(observed.code()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+    }
+
+    @Test
+    void should_returnInvalidArgument_when_currencyIsUnknown() {
+        final Capture observed = new Capture();
+        final int before = orders.list(0, 100).size();
+
+        stub.placeOrder(place(PARTNER, 1, "XXX"), observed);
+
+        assertThat(observed.reply.get()).isNull();
+        assertThat(observed.code()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(Status.fromThrowable(observed.error.get()).getDescription()).isEqualTo("UNKNOWN_CURRENCY");
+        assertThat(orders.list(0, 100)).as("no order stored").hasSize(before);
     }
 
     @Test
