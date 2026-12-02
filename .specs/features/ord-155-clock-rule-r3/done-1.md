@@ -1,0 +1,12 @@
+# Pass list — ORD-155 task 1 (`Instant.now()` rule in `CodingRulesTest`)
+
+1. `orders-api/src/test/java/com/acme/shop/orders/architecture/CodingRulesTest.java` gains one new test method (design name `should_read_time_from_clock_when_code_is_main`) whose rule is `noClasses().should(callMethod(Instant.class, "now"))…check(MAIN)`. It uses `java.time.Instant` and the existing `MAIN` import, not a new or narrower class set. — [REQ-CLK-01]
+2. The new rule has a `.because(...)` message that tells the reader to read time from the injected `Clock` (inject `java.time.Clock`, call `clock.instant()`) and names `MutableClock` for tests. — [REQ-CLK-01]
+3. The rule matches a main-code `Instant.now()` call. The reviewer decides this from the diff: `callMethod(Instant.class, "now")` with no parameter types matches the no-arg static `Instant.now()`, and the rule is applied to `MAIN`. No planted call is committed: the diff adds no `Instant.now()` anywhere under `*/src/main/*`. — [REQ-CLK-01] [REQ-CLK-03]
+4. The rule is green on the current tree: the Gates the orchestrator runs (G2/G3, which run `CodingRulesTest`) pass. — [REQ-CLK-01] [REQ-CLK-03]
+5. The rule applies only to main code. It is not applied to test classes, and no other clock reads are added to this rule or as new rules (`LocalDateTime.now()`, `System.currentTimeMillis()`, `now(Clock)` overloads). Both are out of scope. — [REQ-CLK-01] [REQ-CLK-03]
+6. The existing rules in `CodingRulesTest` are unchanged. The diff to that file contains only additions: the new test method and any import it needs (for example `java.time.Instant`, or `callMethod` if it is not already imported). No existing rule, `because` message or `MAIN` definition is edited, reordered or removed. — [REQ-CLK-03]
+7. The diff changes no file under `*/src/main/*`, and the only file it touches is `CodingRulesTest.java`, as the design's Touches line says. — [REQ-CLK-03]
+8. The diff does not touch `.specs/steering/lessons.md` or anything else under `.specs/steering/`. — [REQ-CLK-02]
+9. The generator's report has exactly one bullet starting `- Proposed lesson: ` under `### Behaviour`, and the bullet is on a single line. — [REQ-CLK-02]
+10. That line follows the existing `lessons.md` format (one dated line per correction). It starts with the run's date, says that time was read with `Instant.now()` in main code and should be read from the injected `Clock` (`MutableClock` in tests), and ends with `Check: CodingRulesTest.` — [REQ-CLK-02]
