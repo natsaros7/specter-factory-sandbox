@@ -1,0 +1,14 @@
+# Pass list — ORD-151 Task 1
+
+1. The diff changes no file under `*/src/main/*` and no build file (`pom.xml`, `build.gradle*`, `application*.yml`/`.properties` under main). The only non-`.specs/` files it touches are `orders-api/src/test/java/com/acme/shop/orders/order/rest/OrderControllerIT.java` and the new `orders-api/src/test/java/com/acme/shop/orders/order/OrderServiceTest.java`. Edits under `.specs/` that `.specs/kit/playbooks/sync.md` requires, such as the task checkbox, are allowed. — [REQ-LST-03]
+2. The diff deletes no existing test method in `OrderControllerIT` and changes no existing assertion. In particular the existing list test (page 0, size 5) stays as it is. — [REQ-LST-03]
+3. `OrderControllerIT` has a new test method named exactly `should_returnEmptyList_when_pageIsPastTheLastOrder`. — [REQ-LST-01]
+4. That test calls `GET /api/v1/orders` with a `page` far past any order the shared context could hold (for example `page=10000`) and a valid `size` between 1 and 100 (for example `size=20`). — [REQ-LST-01]
+5. That test asserts HTTP status `200`. It also asserts that the response body `$` is a JSON array and that the array is empty (for example `jsonPath("$").isArray()` plus `isEmpty()`/`hasSize(0)`). Checking only that the status is not an error, or that the body is not null, does not pass. — [REQ-LST-01]
+6. `OrderServiceTest` exists in package `com.acme.shop.orders.order` under `orders-api/src/test/java`. It is a plain unit test with no Spring context: no `@SpringBootTest`, `@WebMvcTest`, `@DataJpaTest` or `@ExtendWith(SpringExtension.class)`. — [REQ-LST-02]
+7. `OrderServiceTest` builds `OrderService` with a Mockito mock of `OrderRepository`, a fixed `Clock` and a mock `ApplicationEventPublisher`. It stubs `findAll(Pageable)` to return an empty page (for example `Page.empty()`). — [REQ-LST-02]
+8. `OrderServiceTest` has a method named exactly `should_capPageSizeAtMaximum_when_sizeIsAboveIt`. It calls `list(0, 101)` and `list(0, 500)`, and for each call it captures the `Pageable` passed to `OrderRepository.findAll` (with an `ArgumentCaptor` or similar). For each captured `Pageable` it asserts that `getPageSize()` equals 100 exactly. A `<=` bound does not pass. — [REQ-LST-02]
+9. `OrderServiceTest` has a method named exactly `should_keepPageSize_when_sizeIsAtMaximum`. It calls `list(0, 100)`, captures the `Pageable` passed to `findAll`, and asserts that `getPageSize()` equals 100 exactly. — [REQ-LST-02]
+10. In checks 8 and 9 the expected page size is the literal `100`, not `OrderService.MAX_PAGE_SIZE`. Otherwise a change to the cap value would not fail the test. — [REQ-LST-02]
+11. Every new test method follows the `should_doX_when_Y` naming rule, and no new code calls `Thread.sleep` (`CodingRulesTest`). — [REQ-LST-01] [REQ-LST-02]
+12. The orchestrator's gates (`python3 .specs/kit/scripts/gates.py`) pass with the new tests included and main code unchanged. — [REQ-LST-03]
