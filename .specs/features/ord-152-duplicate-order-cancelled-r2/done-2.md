@@ -1,0 +1,10 @@
+# Pass list — ORD-152 task 2: Spec sync `domains/orders-api/requirements.md` (REQ-ORD-01 note) — [REQ-CXL-01]
+
+1. The diff modifies `.specs/domains/orders-api/requirements.md`, and the change there is confined to the REQ-ORD-01 entry (its row or a note attached to it). No other REQ-ORD-* ID, requirement text or acceptance cell in that file is changed. [REQ-CXL-01]
+2. The REQ-ORD-01 note says that cancelling an order that is already `CANCELLED` returns it unchanged and publishes no `OrderCancelled` event. [REQ-CXL-01]
+3. The note names its source: it cites `[REQ-CXL-01]` and/or ORD-152, so a reader can trace it back to this feature. [REQ-CXL-01]
+4. If the note names an acceptance test, it names `OrderOutboxIT.should_publishOneOrderCancelled_when_orderIsCancelledTwice`, spelled exactly as it appears in `orders-api` after task 1. The test must be visible in the repository at the PR head. [REQ-CXL-01]
+5. The note does not claim behaviour the spec puts out of scope. It does not say a repeated cancel is rejected with 409 or any other non-200 status, and it does not say concurrent first cancels are protected or deduplicated. Mentioning these as open or not covered is acceptable. [REQ-CXL-01, Out of scope / Open decisions]
+6. The note does not contradict the response contract. A repeated cancel still returns `200` (REST) / `OrderReply` (gRPC) with status `CANCELLED`, and the note either says so or says nothing about responses. [REQ-CXL-01, consistent with REQ-CXL-03]
+7. The task's diff touches no production code or test files under `orders-api/`. It changes only spec/doc files under `.specs/`. [REQ-CXL-01 task scope]
+8. The orchestrator's Gates (`python3 .specs/kit/scripts/gates.py`) pass on the PR head with this change applied. That includes the spec-format and traceability checks the gates run on `.specs/`. [REQ-CXL-01]
