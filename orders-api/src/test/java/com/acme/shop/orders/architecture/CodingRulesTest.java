@@ -7,6 +7,7 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.GeneralCodingRules;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -48,6 +49,15 @@ class CodingRulesTest {
                 .dependOnClassesThat()
                 .haveFullyQualifiedName("org.springframework.beans.factory.annotation.Value")
                 .because("do not use @Value; bind config with a @ConfigurationProperties record (see OutboxProperties)")
+                .check(MAIN);
+    }
+
+    @Test
+    void should_read_time_from_clock_when_code_is_main() {
+        noClasses()
+                .should(callMethod(Instant.class, "now"))
+                .because("read time from the injected Clock: inject java.time.Clock and call clock.instant(); "
+                        + "in tests advance MutableClock from shop-common's test jar")
                 .check(MAIN);
     }
 }
