@@ -5,6 +5,7 @@ import com.acme.shop.orders.order.OrderDto;
 import com.acme.shop.orders.order.OrderLineDto;
 import com.acme.shop.orders.order.OrderService;
 import com.acme.shop.orders.order.PlaceOrderCommand;
+import com.acme.shop.orders.order.UnknownCurrencyException;
 import com.acme.shop.orders.partner.proto.CancelOrderRequest;
 import com.acme.shop.orders.partner.proto.GetOrderRequest;
 import com.acme.shop.orders.partner.proto.Line;
@@ -46,7 +47,16 @@ public class PartnerOrdersService extends PartnerOrdersGrpc.PartnerOrdersImplBas
             out.onError(Status.INVALID_ARGUMENT.withDescription("Invalid order").asRuntimeException());
             return;
         }
-        reply(out, Optional.of(orders.place(command)));
+        final OrderDto placed;
+        try {
+            placed = orders.place(command);
+        } catch (UnknownCurrencyException e) {
+            out.onError(Status.INVALID_ARGUMENT
+                    .withDescription(ErrorCode.UNKNOWN_CURRENCY.name())
+                    .asRuntimeException());
+            return;
+        }
+        reply(out, Optional.of(placed));
     }
 
     // shortcut: no order ownership, any authenticated partner reads and cancels any order; add partner_id to orders

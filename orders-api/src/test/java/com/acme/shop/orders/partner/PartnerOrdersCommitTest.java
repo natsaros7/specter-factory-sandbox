@@ -145,6 +145,31 @@ class PartnerOrdersCommitTest {
     }
 
     @Test
+    void should_returnInvalidArgument_when_currencyIsUnknown() {
+        final Capture observed = new Capture();
+        final int before = countOrders();
+
+        stub.placeOrder(place(PARTNER, 1).toBuilder().setCurrency("XXX").build(), observed);
+
+        assertThat(observed.error.get()).as("call must fail").isNotNull();
+        assertThat(observed.code()).isEqualTo(Status.Code.INVALID_ARGUMENT);
+        assertThat(Status.fromThrowable(observed.error.get()).getDescription()).isEqualTo("UNKNOWN_CURRENCY");
+        assertThat(observed.reply.get()).isNull();
+        assertThat(countOrders()).as("no order stored").isEqualTo(before);
+    }
+
+    private int countOrders() {
+        int total = 0;
+        for (int page = 0; ; page++) {
+            final int size = orders.list(page, 100).size();
+            total += size;
+            if (size < 100) {
+                return total;
+            }
+        }
+    }
+
+    @Test
     void should_returnNotFound_when_orderDoesNotExist() {
         final Capture got = new Capture();
         final Capture cancelled = new Capture();

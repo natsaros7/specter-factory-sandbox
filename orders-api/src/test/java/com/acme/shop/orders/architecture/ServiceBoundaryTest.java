@@ -1,5 +1,6 @@
 package com.acme.shop.orders.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
@@ -60,6 +61,20 @@ class ServiceBoundaryTest {
                 .haveFullyQualifiedName(TRANSACTIONAL)
                 .because("only OrderService owns the transaction; move @Transactional into the service "
                         + "(ADR-012, REQ-STB-02)")
+                .check(CLASSES);
+    }
+
+    @Test
+    void should_hold_only_controllers_when_package_is_rest() {
+        classes()
+                .that()
+                .resideInAPackage("..rest..")
+                .and()
+                .doNotHaveSimpleName("package-info")
+                .should()
+                .haveSimpleNameEndingWith("Controller")
+                .because("the rest package is an adapter; put domain rules such as the currency policy in the "
+                        + "order API (com.acme.shop.orders.order), not in rest (ORD-156, REQ-CUR-04)")
                 .check(CLASSES);
     }
 
