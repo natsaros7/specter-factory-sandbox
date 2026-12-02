@@ -1,3 +1,4 @@
+345f335cd58f1c4b550b96c6382b43bba4d43a3e .git/hooks/pre-commit
 5b6d9b3a2d8759f1b06fa7557f93fbc2580cb438 .specs/kit/AGENT_RULES.md
 c4dec2cd457737e5a2cb3089160bd4747067c70e .specs/kit/docs/chores.md
 289f5c03b22b8585139a4fb48880c93f239a7adb .specs/kit/docs/model-routing.md
@@ -16,7 +17,7 @@ b24b0772c7758c0d9b57636edca244a2f7110e5a .specs/kit/playbooks/refresh.md
 5dd5b51655a7d2ce00895f8a24c886dc4a6eb43a .specs/kit/roles/generator.md
 ef4ea5d124659969c4fb4be99c760cd359acc100 .specs/kit/roles/planner.md
 94865e07c3ec4df80d826df2882c151a7606503e .specs/kit/roles/reviewer.md
-c8b0f1a1cd405aea00a7b5b0393ec7cf5e190ff3 .specs/kit/scripts/gates.py
+df009f1630f29ba30b20998393cb1730edca4ab4 .specs/kit/scripts/gates.py
 1325e9be005f7d3e2ac0037c7a6d5cb410a8ca03 .specs/kit/scripts/guards.py
 d877cbfba7ef5ad22cefde9b96fa66565038e04a .specs/kit/scripts/hygiene.py
 501efb2c4d1166fef461c0e8a06160480861e213 .specs/kit/scripts/provenance.py
@@ -24,8 +25,8 @@ b3148a4f0f2a7c22250fd2c65c0835c6c015a83b .specs/kit/scripts/readme_check.py
 f84b26dc3bc936c4fbc2092aa070f8f508cb62ba .specs/kit/scripts/ready.py
 04a9e3fdb1a2d6c4edf09d87dd223542f2a8c5e4 .specs/kit/scripts/scan_text.py
 524280f1f8d8e342c9443fe974b419359eb217f2 .specs/kit/scripts/sort_diff.py
-22f71d9bc992c8d55cfce05f8d453b1489b12c8f .specs/kit/scripts/spec_lint.py
-57c7df6398a28e4c315e7ce6dbc36039fbae266f .specs/kit/scripts/spec_report.py
+49a4d5f0e078589f5c57599c960029fe304f82aa .specs/kit/scripts/spec_lint.py
+c408d6b9f7623159fc5993e075dd966b6201d072 .specs/kit/scripts/spec_report.py
 39fe9fdf7baf4837f0b63563ae8398af3aac59b9 .specs/kit/scripts/spec_sync_check.py
 e870bd24de3a8ed45171a1f360da4e7abb3233ea .specs/kit/scripts/tiers.py
 eb5606b9462ef3ea81f89aec21152fa531a29266 .specs/kit/scripts/track.py
