@@ -109,6 +109,14 @@ class OrderControllerIT {
     }
 
     @Test
+    void should_returnEmptyList_when_pageIsPastTheLastOrder() throws Exception {
+        mvc.perform(get(BASE).param("page", "10000").param("size", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
     void should_markOrderCancelled_when_cancelled() throws Exception {
         final String id = place();
         mvc.perform(post(BASE + "/" + id + "/cancel"))
