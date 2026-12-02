@@ -17,8 +17,8 @@ b24b0772c7758c0d9b57636edca244a2f7110e5a .specs/kit/playbooks/refresh.md
 5dd5b51655a7d2ce00895f8a24c886dc4a6eb43a .specs/kit/roles/generator.md
 ef4ea5d124659969c4fb4be99c760cd359acc100 .specs/kit/roles/planner.md
 94865e07c3ec4df80d826df2882c151a7606503e .specs/kit/roles/reviewer.md
-df009f1630f29ba30b20998393cb1730edca4ab4 .specs/kit/scripts/gates.py
-1325e9be005f7d3e2ac0037c7a6d5cb410a8ca03 .specs/kit/scripts/guards.py
+c4f779eecb42d02fc279092b5d869ccf527a946c .specs/kit/scripts/gates.py
+bb933fee887d1537cf86e7aa151b43ddd2d2b6eb .specs/kit/scripts/guards.py
 d877cbfba7ef5ad22cefde9b96fa66565038e04a .specs/kit/scripts/hygiene.py
 501efb2c4d1166fef461c0e8a06160480861e213 .specs/kit/scripts/provenance.py
 b3148a4f0f2a7c22250fd2c65c0835c6c015a83b .specs/kit/scripts/readme_check.py
