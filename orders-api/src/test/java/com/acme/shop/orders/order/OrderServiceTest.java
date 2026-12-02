@@ -23,7 +23,8 @@ class OrderServiceTest {
     private final OrderService service = new OrderService(
             repository,
             mock(ApplicationEventPublisher.class),
-            Clock.fixed(Instant.parse("2026-11-01T10:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-11-01T10:00:00Z"), ZoneOffset.UTC),
+            new CurrencyPolicy());
 
     private int queriedPageSize(final int requestedSize) {
         when(repository.findAll(any(Pageable.class))).thenReturn(Page.<OrderEntity>empty());
