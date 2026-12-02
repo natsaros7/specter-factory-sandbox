@@ -1,5 +1,6 @@
 package com.acme.shop.orders.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
@@ -78,6 +79,20 @@ class ServiceBoundaryTest {
                 .should(notExposeEntities())
                 .because("services take and return DTOs; map the entity to OrderDto inside the service "
                         + "(ADR-012, REQ-STB-03)")
+                .check(CLASSES);
+    }
+
+    @Test
+    void should_hold_only_controllers_when_package_is_rest() {
+        classes()
+                .that()
+                .resideInAPackage("..rest..")
+                .and()
+                .doNotHaveSimpleName("package-info")
+                .should()
+                .haveSimpleNameEndingWith("Controller")
+                .because("rest holds controllers only; put domain rules in the order API (com.acme.shop.orders.order) "
+                        + "so every adapter gets them (ORD-156, D6)")
                 .check(CLASSES);
     }
 
