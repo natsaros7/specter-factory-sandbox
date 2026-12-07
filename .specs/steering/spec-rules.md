@@ -16,11 +16,10 @@ Instantiated from `kit/templates/steering/spec-rules.md`. Only the project-speci
 
 Run in order from the repo root; `python3 .specs/kit/scripts/gates.py` prints the summary for the PR. G4 and G5 use the installed form, `.specs/kit/scripts/`, which exists only after `install.sh` (the sandbox copy has it; see the example README). The example ships no CI workflow.
 
+Proof fixture (specter v170 task 6, branch proof/integration only, deleted after the run): the Maven gates G1 to G3b are
+dropped here so the merge bar's GitHub path can be shown without a Java build. `main` keeps the full table.
+
 | # | Gate | Command |
 |---|---|---|
-| G1 | Compile, Error Prone + NullAway, format | `./mvnw -o -B -DskipTests verify` |
-| G2 | Architecture: Modulith `verify()`, ArchUnit | `./mvnw -o -B -q test -Dgroups=architecture` |
-| G3 | Full build: unit, property, integration and architecture tests; the log goes to `target/build.log` (read it on a red) | `mkdir -p target && ./mvnw -o -B verify > target/build.log 2>&1` |
-| G3b | Agent-text scan of the full build's log: fails on agent-directed text, except the one known jqwik clause | `sh scripts/scan-agent-text.sh target/build.log` |
 | G4 | Spec lint | `python3 .specs/kit/scripts/spec_lint.py` |
 | G5 | Citations | `python3 .specs/kit/scripts/spec_lint.py --cites` |

@@ -2,30 +2,30 @@
 
 An agent reviewing its own work in the same context mostly confirms what it already believes. The loop below makes
 review independent and makes the feedback reach the implementer. The stages around it and when the human enters are in
-[pipeline.md](pipeline.md).
+[pipeline.md](pipeline.md). Roles and decision rights: [`../roles/README.md`](../roles/README.md).
 
 ```mermaid
 flowchart LR
-  W[Worker<br/>standard tier] --> G{Gate<br/>script}
+  W[Builder<br/>light tier] --> G{Gate<br/>script}
   G -- "red: round 1" --> W
-  G -- "red again: round 2" --> P[Planner<br/>deep tier]
+  G -- "red again: round 2" --> P[Deep fix round]
   P --> G
-  G -- green --> R[Reviewer<br/>fresh context]
+  G -- green --> R[Inspector<br/>fresh context]
   R -- "complete blockers: round 1" --> W
   R -- "complete blockers: round 2" --> P
-  R -- "clean, required or spot" --> C[Human check<br/>+ commit]
+  R -- "clean, at the bar" --> C[Script merges into<br/>the integration branch]
   R -- "clean, none" --> A[ready.py --auto-merge job approves:<br/>platform auto-merge]
-  G -- "red after round 2" --> H[Human, with both outputs]
+  G -- "red after round 2" --> H[Build manager, with both outputs]
   R -- "blockers after round 2" --> H
 ```
 
 ## Steps
 
-1. **Worker** implements one task and runs the gate. It reports the exit code and any failing output verbatim. It
-   never reports success without a green gate. **Workers never commit.**
+1. **Builder** implements one task and runs the gate. It reports the exit code and any failing output verbatim. It
+   never reports success without a green gate. **Builders never commit.**
 2. **Freeze the diff:** save it to a patch file (`git diff > /tmp/<feature>-task-N.patch`) so later edits don't blur
    what was reviewed.
-3. **Reviewer** starts in a **fresh context** (a new session or sub-agent) with only the patch, the feature spec and
+3. **Inspector** starts in a **fresh context** (a new session or sub-agent) with only the patch, the feature spec and
    the project rules **as they are at the base commit**: `git show <base>:AGENTS.md`, and each `.specs/steering/*`
    and Knowledge `start` file the same way. Never the working tree or the PR head: a change cannot edit its own
    review rules. It reports real issues only, in the verdict table below. It does not edit code.
@@ -37,19 +37,26 @@ flowchart LR
    python3 /tmp/specter-base/.specs/kit/scripts/tiers.py --specs .specs
    ```
 
-   Its `reviewer:` is the reviewer's tier. No profile: security-sensitive paths (auth, crypto, input validation,
+   Its `reviewer:` is the Inspector's tier. No profile: security-sensitive paths (auth, crypto, input validation,
    permissions) get the deep tier.
-4. **Only complete blockers go back to the worker.** The lead files each advisory as a follow-up (a task in the
+4. **Only complete blockers go back to the Builder.** The lead files each advisory as a follow-up (a task in the
    feature's `tasks.md`, or an issue); advisories never block. **A task gets at most 2 fix rounds.** A round is one
-   attempt to fix a red gate or the complete blockers of a review: round 1 is the worker's retry, round 2 the
-   planner's (deep) with the spec, the diff and both outputs. A disputed finding goes to the planner too. When round 2
-   ends with a red gate or a complete blocker, the task goes to the human with both rounds' outputs (the gate output
-   or the verdict table), and no agent retries it until the human acts. The lead writes `rounds: <n>` in `### Review`;
+   attempt to fix a red gate or the complete blockers of a review: round 1 is the Builder's retry, round 2 the
+   deep fix round with the spec, the diff and both outputs. A disputed finding goes to the Inspection manager. When
+   round 2 ends with a red gate or a complete blocker, the task goes to the Build manager with both rounds' outputs
+   (the gate output or the verdict table), never to "the human", and no agent retries it until the manager acts.
+   Today the orchestrator still stops it for the human. The lead writes `rounds: <n>` in `### Review`;
    `ready.py` says `not ready` above 2 and warns when the line is missing.
    <!-- shortcut: the cap is fixed at 2; make it a profile value when a repository asks for another number. -->
    <!-- shortcut: rounds are declared by the lead, not counted by a script; count them from the frozen patch files when the declared numbers prove wrong. -->
 5. **Human check, by the label's Human value** (`tiers.py`; `none` is kept only on the lowest tier with every
    guardrail declared and the tier `eligible`; a shared model family in `### Review` bars it, `ready.py` says so; so does a change over the size cap, an edited or deleted test line, and a reviewer `complexity:` line that is not `trivial`):
+   The Human value is evaluated on the **final story PR** into the default branch, where the Maintainer checks once, not on each
+   task PR into the story's integration branch. A task PR merges there at the bar: gates green at the head, a clean review at
+   the head, an Evidence block and provenance. A script merges it, never an agent:
+   `python3 .specs/kit/scripts/merge_bar.py <pr> --repo <owner/name>`, run from a clone of the base (note 4 of
+   [`../roles/README.md`](../roles/README.md)); a task that halted as a tripwire or `guarded-task` waits for the
+   Maintainer. Today the orchestrator still opens every PR against the default branch.
    - `required`: rerun the gate yourself (and the UI in a real browser when the change is visual) and read the
      reviewer's verdict table, as below.
    - `spot`: approve on the readiness verdict, the `### Gates` block and the tests, and read the flagged files in full.
@@ -70,7 +77,7 @@ flowchart LR
         `--unshallow` otherwise; or `fetch-depth: 0` with that refspec overriding the default), because a shallow clone hides the merged history the
         evidence windows read.
      3. On exit 0 only, the job approves with a non-agent identity, never the agent's token (an agent's cannot approve
-        or merge: the Guardrails row), whose credential only this job can read, and enables auto-merge; the platform
+        or merge into the default branch: the Guardrails row), whose credential only this job can read, and enables auto-merge; the platform
         merges when the Gates pass. The job passes the head sha it checked to every platform call, so a push after the
         check is never approved or merged, and one job per PR runs at a time. Any other exit does nothing: the PR waits
         for a human approval, as for `spot`. The job is not required, so its failure never blocks a PR a human approved.
@@ -138,7 +145,8 @@ flowchart LR
    The human reads in this order: `### Behaviour` (does the visible change match the REQs?), then the hot spots in
    `### Where to look`, then the logic they point at. A file listed as mechanical is approved by its proof, not read, but only in a block regenerated from the trusted base copy;
    until `ready.py` checks the block, the human reruns it.
-   At the merge, the human adds `Human-Findings: <n>` to the merge (or squash) commit message: the number of
+   At the merge of the final story PR (a merge commit, not a squash: [`final-pr.md`](../playbooks/final-pr.md)), the human
+   adds `Human-Findings: <n>` to the commit message: the number of
    problems the human found that the gates and the reviewer missed, `0` when none. Write it on every merge, so
    `tiers.py --evidence` can tell "no findings" from "no data": human-caught % counts only merges that carry the trailer,
    and a window with too few of them is a hold. A `none` merge carries no `Human-Findings:`. `ready.py --auto-merge`
@@ -150,7 +158,7 @@ A review finding that reaches `human: none` or `auto-merge: yes` without a human
 privately, through the project's `SECURITY.md` channel (on GitHub, a draft advisory), not as a public issue or
 review doc, and publish it after the fix ships.
 
-## Reviewer prompt (works with any agent)
+## Inspector prompt (works with any agent)
 
 ```text
 Review ONLY the change in <patch file> against <.specs/features/<feature>/> and the project rules, read at the
@@ -158,26 +166,32 @@ base commit <base> (git show <base>:AGENTS.md), never the working tree. Check: e
 REQ; acceptance criteria are actually tested; nothing outside the task's scope; spec docs updated per
 .specs/kit/playbooks/sync.md; error paths and edge cases; security. Open each `### Verification` artifact and say
 whether it shows that REQ's acceptance; one that does not is a blocker with the artifact as its evidence.
-Output the table below. A blocker needs all four of Location (`path:line`), Evidence (a quote from that line),
+Output the Review block below: one VERDICT line (CLEAN or BLOCKED), the gates line for the gate run your verdict
+relies on and who ran it, and the table. A blocker needs all four of Location (`path:line`), Evidence (a quote from that line),
 Trigger (the input or state that fails) and Consequence (what goes wrong). A blocker missing any of them is advisory.
 No style nits the linter already covers. Do not edit files.
 ```
 
-Verdict table (the lead copies it into the PR as the `### Review` block; `ready.py` checks it):
+Verdict table (the reviewer's file; `pr_body.py fill` puts it in the PR as the `### Review` block; `ready.py` and
+`pr_body.py check` read it):
 
 ```text
 ### Review
+VERDICT: CLEAN
 - implementer: <model id>
 - reviewer: <model id>
 - rules: <base sha>
 - reviewed at: <head sha>
+- gates at <head sha>: rc <n> (run by <who>)
 - rounds: <n>
 - complexity: <trivial|non-trivial>
 | Severity | Location | Evidence | Trigger | Consequence | Fix |
 |---|---|---|---|---|---|
-| blocker | src/shop/Order.java:42 | "if (total > 0)" | an order with total 0 | it ships unpaid | ">= 0", and a test |
 | advisory | src/shop/Cart.java:10 | | | | follow-up: tasks.md task 9 |
 ```
+
+A blocked review says `VERDICT: BLOCKED` and holds rows such as
+`| blocker | src/shop/Order.java:42 | "if (total > 0)" | an order with total 0 | it ships unpaid | ">= 0", and a test |`.
 
 | Severity | Meaning | Effect |
 |---|---|---|
@@ -187,6 +201,10 @@ Verdict table (the lead copies it into the PR as the `### Review` block; `ready.
 `rules:` is the base sha (a prefix of at least 7 characters). `reviewed at:` is the commit the reviewer read; at the
 merge, `provenance.py <PR>` checks that the head is that commit, or that commit plus clean merges of the base, and that
 the `### Gates` block passed at the head. It checks that the PR body agrees with git, not that the review happened.
+The merge bar is stricter: it takes only a review at the head, so a merge of the base into a task branch needs a new
+review. Exactly one `VERDICT:` line, and it says CLEAN. The gates line names the gate run the verdict relies on and who
+ran it; its rc is 0 and its sha agrees with the `### Gates` block's `- commit:`. `pr_body.py fill` writes the Gates
+block and the review file between the PR body's fill markers, and the bar runs `pr_body.py check` on the body.
 `rounds:` is the fix rounds this task used (0 to 2). Verification lines are
 `- [REQ-<FEAT>-NN] <path or URL>: <what it shows>`; a path must exist at the head, a URL is not fetched.
 
@@ -199,8 +217,9 @@ the `### Gates` block passed at the head. It checks that the PR body agrees with
 ## Retro after a merge
 
 After a merge, a mistake that got through becomes one line in `.specs/steering/lessons.md` plus the check that now
-catches it (a Gates row, a lint rule, a test or a playbook step). The agent proposes the line and the check; a human
-approves them before they land. Several agents at once: [parallel.md](../playbooks/parallel.md).
+catches it (a Gates row, a lint rule, a test or a playbook step). The agent proposes the line and the check; the Organizer or
+the Board approves them, unless they change a rule or gate (the reserved list): that lands only in a PR the Maintainer merges.
+Several agents at once: [parallel.md](../playbooks/parallel.md).
 
 ## Grill the artifact (optional, before implementation)
 
