@@ -70,6 +70,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -104,7 +105,7 @@ EMPTY = ("-", "—", "–", "?", "tbd", "todo", "n/a", "na", "none", "pending") 
 # shortcut: kept by hand; selftest 13b fails when install.AGENTS gains a skills folder not covered, add it here then;
 # new agent-instruction file conventions outside install.AGENTS (rules files, MCP config) are added here too.
 # AGENTS*.md and CLAUDE*.md take AGENTS.override.md (Codex) and CLAUDE.local.md (Claude Code) at any depth.
-GUARDED = [".specs/steering/*", ".specs/spec-kit.json", ".specs/kit/*", ".specs/README.md", "AGENTS*.md", "CLAUDE*.md",
+GUARDED = [".specs/steering/*", ".specs/spec-kit.json", ".specs/kit", ".specs/kit/*", ".specs/README.md", "AGENTS*.md", "CLAUDE*.md",
            "GEMINI*.md", "*/AGENTS*.md", "*/CLAUDE*.md", "*/GEMINI*.md", ".github/copilot-instructions.md",
            ".github/instructions/*", ".github/prompts/*", ".github/agents/*", ".github/skills/*", "*/.github/*instructions*",
            ".claude/*", "*/.claude/*", ".codex/*", ".cursor/*", "*/.cursor/*", ".gemini/*", ".agents/*", ".agent/*",
@@ -356,7 +357,7 @@ def end_commit(root, end):
 
 
 def classify(root, rel, rng, specs=None, where=None):
-    """Label the staged change or the range. Returns {base, head, files, tier, reviewer, human, set_by, counts, guardrails, why, note, globs, key}
+    """Label the staged change or the range. Returns {base, head, files, tier, reviewer, human, set_by, counts, guardrails, why, note, globs, key, top}
     (why is None when a profile was read; guardrails is then {rows, undeclared, downgraded} (else None) and human is
     `spot` when the tier's Human is `none` and the Guardrails section is absent, empty or has an undeclared row; note names the base and how it was found) or raises ValueError(message).
     ready.py reuses it. The diff takes SUBS: no submodule ignore setting hides a gitlink. Files and Tiers globs are repo-root-relative, whatever folder .specs/ sits in; specs (default
@@ -397,12 +398,12 @@ def classify(root, rel, rng, specs=None, where=None):
     guarded = guarded_globs(text, rel)
     keys = row_keys(rows, guarded)
     guarded += [prefix + g for g in guarded] if prefix else []
-    last, counts, top = len(rows) - 1, {}, (-1, None, None)
+    last, top, at = len(rows) - 1, (-1, None, None), []  # at: (row, file) per file; top: the files at the label's row (inspection.py)
     for f in files:
         g0 = hit(f, guarded)
         idx, glob = (last, g0) if g0 or closed else next(
             ((k, g) for k, r in reversed(list(enumerate(rows))) for g in [hit(f, r[1])] if g), (last, None))
-        counts[rows[idx][0]] = counts.get(rows[idx][0], 0) + 1
+        at.append((idx, f))
         top = max(top, (idx, f, glob), key=lambda t: t[0])
     idx = top[0] if files else last
     tier, _, reviewer, human, _ = rows[idx]
@@ -418,7 +419,7 @@ def classify(root, rel, rng, specs=None, where=None):
     return {"base": base, "head": head, "files": files, "tier": tier, "reviewer": reviewer, "human": human, "why": why, "note": note, "guardrails": guard,
             "reasons": ["not the lowest tier"] if why is None and no_low else [],
             "globs": rows[idx][1], "key": keys[idx], "set_by": {"file": top[1], "glob": top[2]} if files else None,
-            "counts": {r[0]: counts[r[0]] for r in rows if r[0] in counts}}
+            "counts": {r[0]: n for k, r in enumerate(rows) for n in [sum(i == k for i, _ in at)] if n}, "top": [f for i, f in at if i == idx]}
 
 
 def earned(root, rel, specs, profile, tier, base, head, staged=False):
@@ -451,6 +452,21 @@ def earned(root, rel, specs, profile, tier, base, head, staged=False):
     if m.get("verdict") != "eligible":
         return "evidence: %s (%s)" % (m.get("verdict", "hold"), m.get("why") or "no report")
     return None if staged or base == rep_["head"] else "base %s is behind %s: update the branch" % (base[:7], ref)
+
+
+def attrs(top, base, paths):
+    """`check-attr -z filter` output for `paths` (bytes) as of `base`, or None. git 2.40+ takes --source; older git (Debian 12's
+    2.39) reads base into a temporary index and asks --cached. None only when both fail, so the caller fails closed."""
+    inp, git = b"\0".join(paths), ["git", "-C", str(top)]
+    att = subprocess.run(git + ["check-attr", "--stdin", "-z", "--source=" + base, "filter"], capture_output=True, input=inp)
+    if not att.returncode:
+        return att.stdout
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
+        if subprocess.run(git + ["read-tree", base], capture_output=True, env=env).returncode:
+            return None
+        att = subprocess.run(git + ["check-attr", "--cached", "--stdin", "-z", "filter"], capture_output=True, input=inp, env=env)
+    return None if att.returncode else att.stdout
 
 
 def small(root, rel, tier, base, head, staged):
@@ -503,11 +519,11 @@ def small(root, rel, tier, base, head, staged):
     if lfs is not None:
         why.append("LFS pointer: " + ent[lfs][2])
     # A filter (LFS, git-annex, git-fat) stores content the diff never shows; attributes as of base, .gitattributes is guarded.
-    # shortcut: --source needs git 2.40+; older git fails closed (every none change is spot), upgrade git on such a runner
-    att = subprocess.run(["git", "-C", str(top), "check-attr", "--stdin", "-z", "--source=" + base, "filter"], capture_output=True,
-                         input=b"\0".join(p.encode("utf-8", "surrogateescape") for _, _, p in ent))
-    av = att.stdout.split(b"\0")[:-1]
-    if att.returncode or len(av) != 3 * len(ent):
+    # shortcut: git older than 2.40 reads the base's attributes through a temporary index (attrs); only when that fails too does a
+    # none change fall to spot. Drop the fallback when no supported git predates 2.40.
+    att = attrs(top, base, [p.encode("utf-8", "surrogateescape") for _, _, p in ent])
+    av = att.split(b"\0")[:-1] if att is not None else []
+    if att is None or len(av) != 3 * len(ent):
         return why + ["size: cannot read the filter attribute"]
     why += ["filter %s on %s" % (v.decode("utf-8", "surrogateescape"), p.decode("utf-8", "surrogateescape"))
             for p, v in zip(av[::3], av[2::3]) if v not in (b"unspecified", b"unset")][:1]

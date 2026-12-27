@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a PR description's `### Gates` block against the repository and print a `### Readiness` block. Python 3.8+, stdlib only.
 
-Usage: python3 .specs/kit/scripts/ready.py [--specs DIR] [--range A...B] [--pr FILE] [--json] [--auto-merge] | --help
+Usage: python3 .specs/kit/scripts/ready.py [--specs DIR] [--range A...B [--scoped]] [--pr FILE] [--json] [--auto-merge] | --help
        default DIR = the .specs/ this script is installed in; PR text comes from FILE, else stdin.
 
 Reads only: it runs no command, and never executes or evals anything from the PR text. Base and head are as in
@@ -14,6 +14,8 @@ head's table (the index in staged mode) must equal it row for row: a changed tab
 needs a `- <label>: pass (...)` row; a missing, `not run` or FAIL row, a repeated label, a stale or dirty commit, a
 `- tree changed during gates` line, or a verdict other than `ready (N passed)` is not ready. A row whose label is not
 in the base's table is a warning, never trusted. The block's Risk tier (tiers.py) is printed.
+--scoped (opt-in, with --range, never with --auto-merge: a factory task PR into its integration branch) takes gates.py's
+scoped block as provenance.py --scoped does: rows outside scoped_need may read `skipped (out of scope)`.
 Exit 0 ready, 1 not ready, 2 bad argument or unreadable input (a bad spec-kit.json included).
 Review: both model ids (families = first `-` token, same family is a warning), `rules:` a prefix of the base, an optional
 `- reviewed at: <sha>` (the commit the review read, which provenance.py checks at the merge; not a sha is not ready), `- rounds: <n>` (any list item, `-`, `*` or `+`, any case, spaces around the colon; at most 2
@@ -54,8 +56,17 @@ import scan_text  # noqa: E402
 import spec_lint  # noqa: E402
 import tiers  # noqa: E402
 
-USAGE = "usage: ready.py [--specs DIR] [--range A...B] [--pr FILE] [--json] [--auto-merge] | --help"
-ROW = re.compile(r"- (.+?): (pass \(.*\)|FAIL \(exit -?\d+\)|not run)")
+USAGE = "usage: ready.py [--specs DIR] [--range A...B [--scoped]] [--pr FILE] [--json] [--auto-merge] | --help"
+ROW = re.compile(r"- (.+?): (pass \(.*\)|FAIL \(exit -?\d+\)|not run|skipped \(out of scope\))")
+CODE = re.compile(r"(`+).+?\1")
+COMMENT = re.compile(r"<!--(?:-?>|.*?-->)")  # <!--> and <!---> close where they open (CommonMark)
+# what may open an HTML comment or block that GitHub hides, outside a closed `<!--...-->` pair: never emulated, refused
+OPENER = re.compile(r"<!--|<\?|<![A-Za-z]|<!\[CDATA\[")
+AMBIGUOUS = "\0ambiguous"  # walk's last row at an ambiguous opener (a NUL in the text reads as U+FFFD: never forged)
+TAG = re.compile(r"(?:\s*(?:[>*+-]|\d+[.)]))*\s*</?[A-Za-z]")  # a line that starts with a tag, behind any quote or list lead
+RAW = re.compile(r"(?:\s*(?:[>*+-]|\d+[.)]))*\s*<(?:script|pre|style|textarea)\b", re.I)
+RAW_END = re.compile(r"</(?:script|pre|style|textarea)>", re.I)
+BREAKS = dict.fromkeys(map(ord, "\v\f\x1c\x1d\x1e\x85\u2028\u2029"), " ")  # splitlines' breaks besides \n and \r
 
 
 def human_findings(text):
@@ -64,18 +75,72 @@ def human_findings(text):
     return any(re.match(r"\s*Human-Findings\s*:", line, re.I) for line in text.splitlines())
 
 
-def visible(text):
-    """The text a reader sees: HTML comments and fenced code blocks dropped, so a hidden block counts for nothing."""
-    out, fence = [], None
-    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S).splitlines():
+def cut(line, raw):
+    """(line without its closed `<!--...-->` pairs, True when an OPENER is left). raw "yes": raw HTML, which reads no
+    code span; "maybe": raw HTML or markdown, so pairs that differ with and without code spans are ambiguous too."""
+    masked = CODE.sub(lambda c: "\1" * len(c.group()), line)  # a `<!--` in a code span is text in markdown
+    pairs = [c.span() for c in COMMENT.finditer(line if raw == "yes" else masked)]
+    if raw == "maybe" and pairs != [c.span() for c in COMMENT.finditer(line)]:
+        return line, True
+    for s, e in reversed(pairs):
+        line, masked = line[:s] + line[e:], masked[:s] + masked[e:]
+    return line, bool(OPENER.search(line if raw else masked))
+
+
+def walk(text, marks=None):
+    """[(line number, line)] of the text a reader sees, in document order: lines split on \\n only (CR LF and CR read as
+    \\n); a fence first, and nothing inside it is a comment. Outside one, a `<!--` at 0 to 3 spaces that does not close
+    on its line hides up to the first line holding `-->`, and a comment closed on its line is cut out. GitHub's HTML
+    blocks are not emulated: any other `<!--`, a `<?`, `<!X` or `<![CDATA[` (outside a code span, and on a line that
+    starts with a tag even inside one), or a fence opened before a blank line ends a run of lines that started with a
+    tag (or before `</pre>` and the like), is ambiguous: the walk ends there with the row (line number, AMBIGUOUS). A
+    line that is a key of marks, stripped, becomes its value (a NUL in the text reads as U+FFFD, as a browser shows it,
+    so the text cannot forge a value or AMBIGUOUS)."""
+    out, fence, comment, html, marks = [], None, False, None, marks or {}
+    for n, line in enumerate(text.replace("\0", "\ufffd").replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
         m = re.match(r"\s*(`{3,}|~{3,})(.*)", line)
+        if html == "blank" and not line.strip(" \t"):  # a blank line ends a run that started with a tag
+            html = None
+        if comment:
+            if "-->" not in line:
+                continue
+            comment, (line, odd) = False, cut(line.split("-->", 1)[1], "yes")  # the rest of a comment's last line is raw
+            if odd:
+                return out + [(n, AMBIGUOUS)]
+            if line.strip():
+                out.append((n, line))
+            continue
         if fence:  # closes on its own character, at least as long, with no info string (CommonMark)
             fence = None if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip() else fence
-        elif m and re.match(" {0,3}[`~]", line) and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # 4+ spaces, a tab or ```x``` is code
+            continue
+        if line.strip() in marks:
+            out.append((n, marks[line.strip()]))
+            continue
+        if m and re.match(" {0,3}[`~]", line) and not (m.group(1)[0] == "`" and "`" in m.group(2)):  # 4+ spaces, a tab or ```x``` is code
+            if html:  # GitHub may read this fence as raw HTML, where a `<!--` hides
+                return out + [(n, AMBIGUOUS)]
             fence = m.group(1)
-        else:
-            out.append(line)
-    return "\n".join(out)
+            continue
+        if re.match(r" {0,3}<!--", line) and not COMMENT.match(line.lstrip(" ")):
+            comment = True
+            continue
+        html = html or (RAW_END if RAW.match(line) else "blank" if TAG.match(line) else None)
+        line, odd = cut(line, "yes" if re.match(r" {0,3}<!--", line) else "maybe" if html or re.match(r" {0,3}<", line) else None)
+        if odd:
+            return out + [(n, AMBIGUOUS)]
+        out.append((n, line))
+        if html is RAW_END and RAW_END.search(line):
+            html = None
+    return out
+
+
+def visible(text):
+    """The text a reader sees, as walk() reads it, so a hidden block counts for nothing: nothing after an ambiguous opener
+    counts (provenance then finds no Gates block and refuses). Every other break splitlines knows
+    (U+2028 among them) reads as a space: GitHub breaks lines on \\n and \\r only, and the checks split this text again.
+    A final line end ends the last line, as splitlines reads it: no empty line follows."""
+    rows = walk(re.sub(r"(?:\r\n|\r|\n)\Z", "", text))
+    return "\n".join(line for _, line in rows if line != AMBIGUOUS).translate(BREAKS)
 
 
 def block(text, heading):
@@ -92,8 +157,9 @@ def block(text, heading):
     return out
 
 
-def check_gates(text, labels, head, ranged, staged=False):
-    """{ok, passed, total, commit, problems, warnings} for the PR's Gates block against the base's labels."""
+def check_gates(text, labels, head, ranged, staged=False, need=None):
+    """{ok, passed, total, commit, problems, warnings} for the PR's Gates block against the base's labels. With need (the
+    labels a scoped run had to run), a label outside it may read `skipped (out of scope)` and the verdict may name them."""
     blocks, problems, warnings, status, sha = block(text, "Gates"), [], [], {}, None
     if len(blocks) != 1:
         problems.append("needs exactly one ### Gates block, found " + str(len(blocks)))
@@ -103,7 +169,7 @@ def check_gates(text, labels, head, ranged, staged=False):
             status.setdefault(m.group(1), []).append(m.group(2))
         elif line.startswith("- commit: "):
             sha = line[len("- commit: "):].strip()
-        elif re.fullmatch(r"- verdict: ready \(\d+ passed\)", line):
+        elif re.fullmatch(r"- verdict: ready \(\d+ passed%s\)" % ("" if need is None else r"(?:, \d+ out of scope)?"), line):
             status[" verdict"] = ["ok"]
     for label in labels:
         got = status.get(label)
@@ -111,7 +177,7 @@ def check_gates(text, labels, head, ranged, staged=False):
             problems.append("lane '" + label + "' is missing")
         elif len(got) > 1:
             problems.append("lane '" + label + "' appears " + str(len(got)) + " times")
-        elif not got[0].startswith("pass ("):
+        elif not got[0].startswith("pass (") and not (need is not None and label not in need and got[0].startswith("skipped")):
             problems.append("lane '" + label + "' is " + got[0].split(" (")[0])
     warnings += ["row '" + k + "' is not in the base's Gates table; ignored" for k in status if k not in labels and k != " verdict"]
     if blocks and " verdict" not in status:
@@ -129,6 +195,18 @@ def check_gates(text, labels, head, ranged, staged=False):
     passed = sum(1 for k in labels if len(status.get(k, [])) == 1 and status[k][0].startswith("pass ("))
     return {"ok": not problems, "passed": passed, "total": len(labels), "commit": sha, "problems": problems,
             "warnings": warnings}
+
+
+def scoped_need(root, rows, base, head, rules):
+    """The labels a scoped block must pass: gates.scope of merge-base(base, head)..head under rows (the base's table, with
+    globs), rules the table file from root. Raises ValueError on no merge base or a git failure (provenance and --scoped)."""
+    mb, pre = gates.git(root, "merge-base", base, head), gates.git(root, "rev-parse", "--show-prefix")
+    if mb.returncode or pre.returncode or not mb.stdout.strip():
+        raise ValueError("no merge base of %s and %s, or git failed" % (base[:10], head[:10]))
+    diff = gates.git(root, "diff", "--no-renames", "--no-relative", "--ignore-submodules=none", "--name-only", "-z", mb.stdout.strip(), head)
+    if diff.returncode:
+        raise ValueError("git diff %s %s failed" % (mb.stdout[:10], head[:10]))
+    return gates.scope(rows, [p for p in diff.stdout.split("\0") if p], pre.stdout.strip("\n") + rules)[0]  # from the top
 
 
 def family(model):
@@ -257,10 +335,10 @@ def check_verification(text, root, head, ranged, req_pattern):
     if len(blocks) > 1:
         v["problems"].append("needs at most one ### Verification block, found " + str(len(blocks)))
     ref = head + ":" if ranged else ":"
-    listing = ["ls-tree", "-r", "--name-only", head] if ranged else ["ls-files"]
+    listing = ["ls-tree", "-r", "--name-only", "-z", head] if ranged else ["ls-files", "-z"]
     defined_re = re.compile(r"\[(" + req_pattern + r")\]")
     defined = set()
-    for f in (tiers.git(root, *listing) or "").splitlines():
+    for f in tiers.gitz(root, *listing) or []:
         if re.fullmatch(r"(?:.*/)?(?:features|domains)/[^/]+/requirements\.md", f):
             defined.update(defined_re.findall(tiers.git(root, "show", ref + f) or ""))
     for line in blocks[0] if len(blocks) == 1 else []:
@@ -275,8 +353,8 @@ def check_verification(text, root, head, ranged, req_pattern):
             status = "path outside the repository"
         else:
             path = posixpath.normpath(target)
-            out = tiers.git(root, "--literal-pathspecs", "ls-tree" if ranged else "ls-files", *(["-s"] if not ranged else []), *([head] if ranged else []), "--", path) or ""
-            ent = [x.split() for x in out.splitlines() if x.partition("\t")[2] == path]  # a directory lists its children, not itself
+            out = tiers.gitz(root, "--literal-pathspecs", "ls-tree" if ranged else "ls-files", "-z", *(["-s"] if not ranged else []), *([head] if ranged else []), "--", path) or []
+            ent = [x.split() for x in out if x.partition("\t")[2] == path]  # a directory lists its children, not itself
             status = "ok" if ent and ent[0][0] in ("100644", "100755") else "symlink or not a file" if ent or out or path == "." else "missing at the head"
         v["lines"].append({"req": req, "target": target, "status": status})
         if req not in defined:
@@ -297,8 +375,8 @@ def main(argv):
         print(__doc__.strip())
         return 0
     specs, pr, rng, as_json = Path(__file__).resolve().parents[2], None, None, "--json" in argv
-    auto = "--auto-merge" in argv
-    argv = [a for a in argv if a not in ("--json", "--auto-merge")]
+    auto, scoped = "--auto-merge" in argv, "--scoped" in argv
+    argv = [a for a in argv if a not in ("--json", "--auto-merge", "--scoped")]
     for flag in ("--specs", "--pr", "--range"):
         if flag in argv:
             i = argv.index(flag)
@@ -315,6 +393,8 @@ def main(argv):
                 return refuse("--range needs A...B; " + USAGE)
     if argv:
         return refuse("unknown or repeated argument(s) " + " ".join(argv) + "; " + USAGE)
+    if scoped and (auto or not rng):
+        return refuse("--scoped needs --range and no --auto-merge; " + USAGE)
     try:
         text = Path(pr).read_text(encoding="utf-8", errors="replace") if pr else sys.stdin.read()
     except OSError as err:
@@ -341,20 +421,24 @@ def main(argv):
     except ValueError as err:
         return refuse(str(err))
     try:
-        rows = gates.gate_rows(rules) if rules else None
+        rows = gates.gate_rows(rules, globs=True) if rules else None
     except ValueError as err:
         return refuse(rel + " at " + str(base)[:7] + ": " + str(err))
     if not rows or not head:
         return refuse("no Gates table in " + rel + " at the base, or no head commit")
+    try:
+        need = scoped_need(root, rows, base, head, rel) if scoped else None
+    except ValueError as err:
+        return refuse(str(err))
     staged = not rng and subprocess.run(["git", "-C", str(root), "diff", *tiers.SUBS, "--cached", "--quiet"]).returncode == 1
-    g = check_gates(text, [r[0] for r in rows], head, bool(rng), staged)
+    g = check_gates(text, [r[0] for r in rows], head, bool(rng), staged, need)
     # gates.py runs the head's table in order, so any edit (a row added before a base row, a duplicate label, a changed
     # command) changes what ran. Equal rows or not ready.
     # shortcut: equal commands do not mean equal scripts: a PR that edits a script a gate calls still passes; setup
     # puts gate scripts in the last tier; upgrade by comparing the files a command names.
     try:
         hrules = tiers.profile_at(root, head if rng else "", rel)
-        hrows = gates.gate_rows(hrules) if hrules else None
+        hrows = gates.gate_rows(hrules, globs=True) if hrules else None
     except ValueError:
         hrows = None
     if hrows != rows:
