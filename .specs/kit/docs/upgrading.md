@@ -6,11 +6,103 @@ do for you. After an upgrade it prints the blocks for the versions between yours
 this file.
 
 Newest first, one `## <version>` block per release since 0.4.1 (a release that changes nothing for a project says so).
-Two line forms are machine-read; everything else is prose:
+Three line forms are machine-read; everything else is prose:
 
-- `- action:` something you do, once.
+- `- action:` something you do, once. From 0.15.0 on a release has none: the installer does it, or the old path keeps
+  working.
 - ``- key: `name` = `<JSON default>` `` a `spec-kit.json` key you may add. A missing key already acts as this default,
   so adding it is optional.
+- `- stub: <kit path> -> <kit path>[#<heading>]`, under Stubs: a file a release removed or moved stays at its old path as
+  a stub that points at its replacement, for good, so your links, citations and gate rows into the kit keep working.
+  Paths are relative to the kit (`.specs/kit/` in a project).
+
+## Stubs
+
+- stub: docs/pipeline.md -> docs/review-loop.md#The stages of a change
+- stub: scripts/org_check.py -> docs/upgrading.md#0.15.0
+
+## 0.17.0
+
+No action and no stub. A copy of `specter-auto-merge.yml` made before keeps
+working on a `main` repository. The template now runs for a PR into the default branch whatever its name, so a project
+on another default branch copies it again. Until then auto-merge never runs, and nothing else changes. `guards.py`
+without `--base` diffs against `origin/HEAD` when that ref resolves.
+
+The gates of record get faster. `gates_docs_rows` (default: none, which keeps the per-row scope) names gate ids such as
+`["G1", "G4"]`. A change whose paths need no other row then runs only those rows under `gates.py --scope REF`, and
+`provenance.py` takes that block into the default branch only when the base lists the rows. `gates.py` starts the
+`gates_parallel` lanes first and runs the other rows beside them, so a lane may share no writable path with any row.
+A red row outside the lanes stops them. `guards.py` runs up to `GUARDS_JOBS` guards at once (default 1, the old
+behaviour). A `--head --base B --scope B` run now writes the green marker when it ran every row or the docs rows.
+
+`main_bar.py` runs the bar for a PR into the default branch in one command. It merges the base into the PR when the base
+has moved (never a rebase, so the review carries over), then gates the result, fills and checks the body, runs
+provenance, and prints the merge line. `spec_lint.py` refuses a `cite_docs` or `cite_ignore_globs` that is not a list (exit 1,
+naming the key). A string there was read a character at a time, so fix it into a list.
+
+New in the kit: `inspection.py` gives a review its depth and brief from the risk label (`brief`, `gates-line`) and
+assembles a story's follow-up issue from its merged PRs (`follow-up`). The Inspector card asks for three parts: blockers,
+advisories and notes.
+
+If the factory runs on your project in the container runtime, its host has three steps before the first run after this
+upgrade (the orchestrator is not installed into projects, so these are on the factory's host, not in your repository):
+
+1. A project whose Gates rows run `mvn`, `mvnw` or `npm`: set `"gate_cache": "specter-<repo>-cache"` in the run config.
+   Without it, and without `gate_docker`, such a run halts `infra` at its start, naming the key. The gate no longer
+   mounts the fixed `specter-acme-m2` volume for a project with a `pom.xml`.
+2. Rebuild the gate image `specter-toolchain:0.2` from specter's `orchestrator/container/gate.Dockerfile` (not installed).
+3. Fill and prove the cache from the default branch: `cd <src> && python3 <specter>/orchestrator/specter_run.py --config
+   <run>/config.json cache`. Run it again when a lock file changes; a run journals `dep_cache` with `stale` until then.
+
+A root `.nvmrc` must hold one exact version (`22.22.1` or `v22.22.1`): a range or alias halts every run at its start.
+`mvnw`, `.mvn/` and `.nvmrc` are guarded paths now. In the container runtime a task that names one of them, or a
+script under `scripts/`, is built and its PR waits for your review; a script a Gates row runs stays a hard stop.
+
+## 0.16.0
+
+No new `spec-kit.json` key, no action and no stub. `spec_lint.py` and `spec_view.py` take a feature by its name or by its
+folder's path (`.specs/features/x`). The setup playbook has a section for a repository with no code yet, and GO.md
+suggests `git init` for any folder that is not a git repository. `gates.py --head` moved into `gates_head.py`, which
+`gates.py` loads: the command and its output are unchanged, and a change to either file runs every Gates row. The spec
+page and the org chart carry the theme picker that `specter_style.py` now ships (`theme_script()`). `review-loop.md`
+names a change's stages Spec and plan, Build and gates, Review, PR and merge, Evidence.
+
+## 0.15.0
+
+`gates.py --scope REF` runs only the Gates rows a change since REF can affect, read from an optional `Runs on` column of
+backticked globs (see the template's `spec-rules.md`); a table without it runs every row, and nothing changes until a caller passes `--scope`.
+
+`.specs/kit/docs/pipeline.md` is now a stub that points at `review-loop.md`, section "The stages of a change", so a link
+of yours to it keeps working. `.specs/kit/scripts/org_check.py` is a stub that prints a line and exits 0: the org check
+is specter's own and moved to specter's `tests/org_check.py` (not installed), which amends v255's "The kit ships only
+what users can use" for that one path. `.specs/.gitignore` gains `__pycache__/`, so a kit script run leaves the tree
+clean. `.specs/kit/CONTRACT` (2) names the surface the factory drives; it runs on contract 1 (0.14.0) and 2, and stops at
+preflight on any other with the command that upgrades the kit.
+
+`track.py --stale DURATION` lists in-progress issues and ready PRs quiet for longer than DURATION, and
+`track.py --status [--since ISO]` prints what merged, what is in flight and what waits on the maintainer; both read the
+tracker and write nothing. The pre-commit hook now passes a checkout without the kit (an older branch, a worktree cut
+before the install). An install from a git checkout writes `<version>+<commit>` to `.specs/kit/VERSION`.
+
+- key: `cite_docs` = `[]`: docs outside `.specs/` (fnmatch globs on root-relative paths) whose citations `spec_lint --cites` checks; a line citation there FAILs.
+
+## 0.14.0
+
+No new `spec-kit.json` key. The upgrade adds `spec_view.py` (one local review page per feature), `handover.py` (tick the
+task, push evidence to the `evidence` branch, run hygiene and the body check before a task PR is handed over),
+`specter_style.py` with `tokens.json` and the Hand font, and two helpers they import (`spec_format.py`, `spec_graph.py`).
+`gates.py --head SHA --base REF` gates an exact commit in a detached copy; it needs a git with `merge-tree --write-tree`
+(2.38 or later). `pr_body.py skeleton` prints a body to start from. The builder and inspector cards, the next-task and
+final-pr playbooks and `review-loop.md` call these commands, and final-pr runs `provenance.py` on the story PR. The
+new-feature playbook and the feature templates ask for a `## Decisions` block, bold leads and the `spec_view.py` page.
+
+`spec_lint` FAILs a malformed `## Decisions` entry in a design.md. It WARNs when a `Proposed` feature's requirement or
+task has no bold lead or one that is too long. A missing block is never a FAIL, and a feature not marked `Proposed` gains
+no lead WARN.
+
+- action: if you copied `.specs/kit/templates/github/specter-auto-merge.yml` into `.github/workflows/`, copy it again: its
+  job no longer runs for a head ending in `/integration`, so it cannot approve or squash a final story PR. The installer
+  never rewrites your workflows.
 
 ## 0.13.0
 
@@ -23,6 +115,24 @@ the base.
 - key: `hot_globs` = `["*.proto", "*.sql", "*/db/migration/*", "*openapi*", "*/security/*", "*Security*", "*/auth/*", "*Auth*", "*Crypto*", "Dockerfile*", ".github/*", "*/helm/*", "*application*.yml", "*application*.yaml", "*application*.properties"]`: replaces the built-in hot-spot list.
 - key: `generated_globs` = `[]`: paths always sorted as mechanical.
 - key: `steering_max_lines` = `200`: `spec_lint` WARNs when a steering file, `AGENTS.md` or `CLAUDE.md` passes this many lines; `null` turns it off.
+- action: optional, two new `spec-kit.json` keys: `hygiene` (default `{}`), an object read by `hygiene.py` (`budgets`,
+  `pins`, `function_lines` 80, `functions`, `line_chars` 160, `long_lines`) that does nothing until you run
+  `hygiene.py`, where an unknown key is an error; and `gates_parallel` (default `[]`), gate ids such as `["G3", "G6"]`
+  that `gates.py` runs side by side; and `gates_partial_env` (default `[]`), names of environment variables that narrow a gate
+  run (such as `["GUARDS"]`): `gates.py --head` writes its green marker, which lets the pre-push hook skip a tree already gated, only
+  when none of them is set.
+- action: optional, if you adopt `merge_bar.py`: in your steering `autonomy.md`, change the row "Agent credentials cannot approve or merge" to "Agent credentials cannot approve or merge into the default branch; a script (never an agent) may merge a task PR into a story's integration branch at the bar". The installer never rewrites steering.
+
+The v150 operating model has retired two roles (`generator`, `reviewer`) for `builder` and `inspector`, and adds an
+organizer, three managers, a maintainer, a board and a gates-and-tools card: ten role cards in `.specs/kit/roles/`, and
+the `builder`, `inspector` and `planner` Claude agents in `.claude/agents/`. The upgrade installs them.
+
+- action: the retired cards `roles/generator.md` and `roles/reviewer.md` and the retired agents
+  `.claude/agents/generator.md` and `.claude/agents/reviewer.md` are removed only when the old kit's record holds that
+  file unchanged: its `.specs/kit/MANIFEST`, or else its `v<old>` tag. The tag records only the cards, so the agents
+  need the MANIFEST. An edited file stays in place (retired, but kept), and so does any file when neither record exists.
+  The installer prints `install: kept <path>: edited since install; the role is now builder` (or `inspector`): move your
+  changes to the new card or agent, then delete the old file.
 
 `--uninstall` no longer deletes an agent, skill, Cursor rule or pre-commit hook you edited: a file whose bytes differ
 from its `.specs/kit/MANIFEST` row stays and is listed under `Kept (edited)`. With no MANIFEST it deletes none of them

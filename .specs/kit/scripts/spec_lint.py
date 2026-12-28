@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Script gate for the spec layer. Structural only: no AI and no network. Python 3.8+, stdlib only.
 
-Usage: python3 .specs/kit/scripts/spec_lint.py [--specs DIR] [--json] [feature-dir-name ...]
+Usage: python3 .specs/kit/scripts/spec_lint.py [--specs DIR] [--json] [feature ...]   a name, or its folder's path
        python3 .specs/kit/scripts/spec_lint.py [--specs DIR] [--json] --cites    check citations only
        python3 .specs/kit/scripts/spec_lint.py --members-root DIR   where a platform's member repos are checked out; --members (platform root, no --cites or names) lints it, then each member
        python3 .specs/kit/scripts/spec_lint.py --hash-term <word>               digest to add to denylist_sha256
@@ -19,6 +19,8 @@ Usage: python3 .specs/kit/scripts/spec_lint.py [--specs DIR] [--json] [feature-d
       definition line in the file: in .py a def or `class X(`/`class X:`; elsewhere a class/interface/record/enum/function
       declaration, and in .sh/.bash/.zsh/.ksh also a name() head. A URL (`https://…`) is not a citation.
       `path` (lines 9-19 at `<sha>`), the plain-text form pinned to a commit, is counted as pinned and never resolved.
+      In .py a column-0 assignment (`NAME =`, `NAME: T =`) is a definition too. cite_docs (fnmatch globs on root-relative
+      paths, default []) adds checked docs outside .specs/: read once, cited like a spec, and a line citation there FAILs.
       FAIL: no such file, ambiguous, unknown repo prefix, past EOF, a blank cited range, symbol not found or ambiguous.
       WARN (exit code unaffected), only in a feature whose Status is not Done or Dropped: a line citation into a file its
       design.md names on a `- **Touches:**` bullet (fnmatch; a bare name matches in any folder), or into another
@@ -42,12 +44,14 @@ History: a feature whose Status is Done or Dropped reports its structural FAILs 
 FAIL (exit 1): a feature is missing requirements/design/tasks.md; a feature folder name is not kebab-case;
       a feature defines no [REQ-..]; a defined REQ is absent from design.md or tasks.md; a REQ is
       referenced but defined neither in the feature nor in domains/*/requirements.md; a relative markdown link under .specs/ points to nothing.
+      Once setup is complete: a Gates table in steering/spec-rules.md that gates.py would refuse (an unescaped | in a command).
       Opt-in, with file:line: when the decisions log (decisions.file, default steering/decisions.md) holds at least one
       decision row and decisions.enabled is not false, a cited D-<id> (standalone, with a digit)
       has no row, or a row's "Where it lands" names an undefined REQ (rows a later row supersedes are skipped); with
       decisions.backlinks true (or "warn": WARN), such a REQ's definition does not cite the decision; with denylist_sha256
       set, a token (letters of any script and digits, NFC, lower-cased; dots kept; each run of dot segments; each adjacent
-      pair joined by '-'; per line) hashes to a listed digest.
+      pair joined by '-'; per line) hashes to a listed digest. A malformed design.md decisions entry (spec_format.py: fewer than
+      two options, a bad or repeated line, an id used twice); a missing decisions entry or lead is never a FAIL.
 WARN: a REQ cited outside a feature's requirements/design/tasks.md and outside inline code is defined in no
       requirements.md (one line per id, up to 3 file:line; unresolved_req "off" silences it);
       a task checkbox without a REQ; a required section (spec-kit.json) is missing; an upstream
@@ -58,7 +62,8 @@ WARN: a REQ cited outside a feature's requirements/design/tasks.md and outside i
       than steering_max_lines (default 200, null = off) lines; a feature has no `Status:` line, an unknown status, or a status that
       disagrees with its tasks (all ticked but not Done, Done with unticked tasks, Done without a date); with tracker_pattern set,
       commits on merged_ref (else refs/remotes/origin/HEAD, then HEAD; a tag or ambiguous name is skipped; .specs-only commits ignored) name the feature's key while the spec says
-      proposed or missing, or no task is ticked and it is not Done/Dropped.
+      proposed or missing, or no task is ticked and it is not Done/Dropped;
+      a Proposed feature's REQ or task has no bold lead, or a lead over 80 (task: 48) characters (spec_format.py).
 """
 import datetime
 import fnmatch
@@ -74,6 +79,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # an installed kit must stay free of __pycache__ (guarded path)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gates  # noqa: E402
+import spec_format  # noqa: E402
 
 # Run standalone, this file's git calls (branch_ref, merged_commits) need the same protection as tiers.py's: refs/replace,
 # .git/info/grafts and a forged .git/objects/info/commit-graph can rewrite the chain or a blob; children (git) inherit
@@ -95,9 +101,10 @@ TASK = re.compile(r"^\s*- \[[ xX]\] ")
 KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^```.*?^```", re.M | re.S)
+CODE = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.S)  # an inline span: N backticks close on N, no blank line
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DEFAULTS = {"req_id_pattern": "REQ-[A-Z0-9]+-[0-9]+", "upstream_req_pattern": None, "required_sections": {},
-            "cite_aliases": {}, "cite_ignore_globs": [], "drift_max_age_days": 90,
+            "cite_aliases": {}, "cite_ignore_globs": [], "cite_docs": [], "drift_max_age_days": 90,
             "tracker_pattern": None, "merged_ref": None, "decisions": {}, "denylist_sha256": [], "unresolved_req": "warn",
             "layer": None, "members_root": None,
             "hot_globs": ["*.proto", "*.sql", "*/db/migration/*", "*openapi*", "*/security/*", "*Security*", "*/auth/*", "*Auth*",
@@ -143,14 +150,14 @@ def load_config(specs):
     cap = config["steering_max_lines"]
     if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 0):
         sys.exit("spec-kit.json: steering_max_lines must be a non-negative integer or null, got " + json.dumps(cap))
-    deny, dec = config["denylist_sha256"], config["decisions"]
-    if not isinstance(deny, list) or not all(isinstance(d, str) for d in deny):
-        sys.exit("spec-kit.json: denylist_sha256 must be a list of hex digests, got " + json.dumps(deny))
+    for key, what in (("denylist_sha256", "hex digests"), ("cite_docs", "globs"), ("cite_ignore_globs", "globs")):
+        if not isinstance(config[key], list) or not all(isinstance(g, str) for g in config[key]):  # a string reads per character
+            sys.exit("spec-kit.json: %s must be a list of %s, got %s" % (key, what, json.dumps(config[key])))
     if config["unresolved_req"] not in ("warn", "off"):
         sys.exit('spec-kit.json: unresolved_req must be "warn" or "off", got ' + json.dumps(config["unresolved_req"]))
-    if not isinstance(dec, dict):
-        sys.exit("spec-kit.json: decisions must be an object, got " + json.dumps(dec))
-    dec = config["decisions"] = dict({"file": "steering/decisions.md", "backlinks": False, "enabled": True}, **dec)
+    if not isinstance(config["decisions"], dict):
+        sys.exit("spec-kit.json: decisions must be an object, got " + json.dumps(config["decisions"]))
+    dec = config["decisions"] = dict({"file": "steering/decisions.md", "backlinks": False, "enabled": True}, **config["decisions"])
     unknown = sorted(set(dec) - {"file", "backlinks", "enabled"})
     if unknown:
         sys.exit("spec-kit.json: decisions has unknown key(s) " + ", ".join(unknown) + " (known: file, backlinks, enabled)")
@@ -353,6 +360,8 @@ def lint_feature(feature, config, traceability, domain_reqs=frozenset(), member_
             warns.append("Status is Done but " + str(total - done) + " task(s) are unticked")
         if not status["date"] or not re.search(r"\([^)]+\)", status["raw"]):
             warns.append("Done needs a date and a (branch, commit or PR) reference")
+    new_fails, new_warns = spec_format.findings(docs, state, config["req_id_pattern"])
+    fails, warns = fails + new_fails, warns + new_warns
     if config.get("upstream_req_pattern") and traceability is not None:
         upstream = re.compile(config["upstream_req_pattern"])
         unknown = sorted(set().union(*(upstream.findall(t) for t in docs.values())) - set(upstream.findall(traceability)))
@@ -366,7 +375,7 @@ def broken_links(specs):
     for md in sorted(specs.rglob("*.md")):
         if skipped(md.relative_to(specs)):
             continue
-        text = FENCE.sub("", md.read_text())
+        text = CODE.sub("", FENCE.sub("", md.read_text()))  # link syntax quoted in code is not a link (#681)
         for target in LINK.findall(text):
             if re.match(r"^[a-z]+:", target) or target.startswith("#"):
                 continue
@@ -374,7 +383,6 @@ def broken_links(specs):
             if path and not (md.parent / path).exists():
                 broken.append(str(md.relative_to(specs)) + " -> " + target)
     return broken
-
 
 
 
@@ -479,12 +487,8 @@ def landings(specs, config, req_defs, rows):
         if d in superseded:
             continue
         for g in [x.strip() for x in (checked or "").split(",") if x.strip()]:
-            if gate_ids is None:  # a label is "#", "Gate" or "# Gate"; no table or a bad one (gates.py reports it) leaves none
-                try:
-                    rules = specs / "steering" / "spec-rules.md"
-                    gate_ids = {w for l, _ in (gates.gate_rows(rules.read_text()) or ()) for w in (l, l.split(" ", 1)[0], l.split(" ", 1)[-1])} if rules.is_file() else set()
-                except ValueError:
-                    gate_ids = set()
+            if gate_ids is None:  # a label is "#", "Gate" or "# Gate"; no table or a bad one (lint_all FAILs it) leaves none
+                gate_ids = {w for l, _ in gates.table(specs)[0] for w in (l, l.split(" ", 1)[0], l.split(" ", 1)[-1])}
             if g not in gate_ids:
                 fails.append(dec["file"] + ":" + str(no) + ": " + d + " is checked by " + g + ", which is no row of the Gates table in steering/spec-rules.md")
         for r in dict.fromkeys(req.findall(lands)):
@@ -629,18 +633,18 @@ def drift_rows(specs, max_age):
     return rows
 
 
+def feature_name(specs, arg):  # a feature by name, or by its folder's path from the cwd or .specs/ (`.specs/features/x/`; #541)
+    return next((c.name for c in ((specs / arg).resolve(), Path(arg).resolve()) if c.parent == (specs / "features").resolve()), arg)
+
+
 def lint_all(specs, names=(), members_root=None):
     # shortcut: 96 lines, mixed jobs, over hygiene's 80; v110 task 19 (#191, deferred) splits it
     config = load_config(specs)
     features_dir = specs / "features"
     trace_path = specs / "system" / "traceability.md"
     traceability = trace_path.read_text() if trace_path.exists() else None
-    if names:
-        targets = [features_dir / n for n in names]
-    elif features_dir.is_dir():
-        targets = sorted(p for p in features_dir.iterdir() if p.is_dir())
-    else:
-        targets = []
+    targets = [features_dir / feature_name(specs, n) for n in names] or (
+        sorted(p for p in features_dir.iterdir() if p.is_dir()) if features_dir.is_dir() else [])
     defined_re = re.compile(r"\[(" + config["req_id_pattern"] + r")\]")
     domain_reqs = frozenset(i for p in sorted(specs.glob("domains/*/requirements.md")) for i in defined_re.findall(p.read_text()))
     member_ids, unchecked, member_fails = {}, [], []
@@ -662,7 +666,7 @@ def lint_all(specs, names=(), members_root=None):
     platform = (registry(specs)[0], dict(members(specs, config, members_root))) if config["layer"] == "platform" else None
     warnings = []
     profile = specs / "steering" / "project-profile.md"
-    if not profile.exists() or "status: setup-incomplete" in profile.read_text():
+    if (incomplete := not profile.exists() or "status: setup-incomplete" in profile.read_text()):
         warnings.append("WARN setup incomplete: run .specs/kit/playbooks/setup.md")
     features, commits, tracker = [], None, None
     if config["tracker_pattern"]:
@@ -703,6 +707,8 @@ def lint_all(specs, names=(), members_root=None):
         features.append({"name": feature.name, "ok": not fails, "fails": fails, "warns": warns})
     links = broken_links(specs)
     ref_fails, ref_warns = refs(specs, config, req_defs, member_ids)
+    if not incomplete and (bad := gates.table(specs)[1]):  # FAIL here, at S1, what gates.py would refuse at gate time (#747)
+        ref_fails.append("steering/spec-rules.md: " + bad)
     warnings += ["WARN " + w for w in ref_warns]
     if config["layer"] == "platform":
         ref_fails += registry(specs)[1] + member_fails
@@ -746,7 +752,11 @@ def definitions(lines, symbol, path):
         if path.endswith(SHELLS):
             form += r"|" + s + r"\s*\(\s*\)"
     pattern = re.compile(r"^\s*(?:" + form + ")")
-    return [i + 1 for i, line in enumerate(lines) if pattern.match(line)]
+    found = [i + 1 for i, line in enumerate(lines) if pattern.match(line)]
+    if found or not path.endswith(".py"):
+        return found  # a def or class wins, so `NAME = wrap(NAME)` after it stays unambiguous
+    const = re.compile(s + r"\s*(?::[^=]+)?=(?!=)")  # a module constant: column 0, so class attributes and locals stay out
+    return [i + 1 for i, line in enumerate(lines) if const.match(line)]
 
 
 def parse_ranges(colon, start, end):
@@ -820,7 +830,7 @@ def cites(specs):
             return True
         tails = [f for f in pool if f == tail or f.endswith("/" + tail)]
         hits = [f for f in tails if has_heads(f)] or tails
-        parts = md.relative_to(specs).parts
+        parts = Path(os.path.relpath(md, specs)).parts  # a checked doc starts with '..': no domain tie-break
         if len(hits) > 1 and parts[0] == "domains":
             hits = [f for f in hits if parts[1] in f.split("/")[0]] or hits
         if len(hits) > 1 and ignore:
@@ -830,9 +840,10 @@ def cites(specs):
         if len(hits) == 1:
             return root / hits[0], None
         return None, "ambiguous (use the repo-relative path): " + ", ".join(hits[:3]) if hits else "no such file"
-    for md in sorted(specs.rglob("*.md")):
-        if skipped(md.relative_to(specs)):
-            continue
+    docs = [md for md in sorted(specs.rglob("*.md")) if not skipped(md.relative_to(specs))]
+    checked = [root / f for f in files if any(fnmatch.fnmatch(f, g) for g in config["cite_docs"]) and (root / f).is_file()]
+    checked = [md for md in checked if md not in docs]  # a doc two globs match is listed once already
+    for md in docs + checked:
         text = FENCE.sub("", md.read_text())
         pinned += len(PINNED.findall(text))
         for m in CITE.finditer(text):
@@ -840,7 +851,7 @@ def cites(specs):
                 continue
             count += 1
             prefix, path, symbol = m.group(1), m.group(2), m.group(6)
-            cite, file = m.group(0).strip("`"), str(md.relative_to(specs))
+            cite, file = m.group(0).strip("`"), os.path.relpath(md, specs)
             target, reason = resolve(md, prefix, path)
             if reason:
                 problems.append({"file": file, "cite": cite, "reason": reason})
@@ -867,6 +878,9 @@ def cites(specs):
                     continue
                 problems.append({"file": file, "cite": cite, "reason": label + why})
                 ok = False
+            if ok and md in checked:  # a line pointer outside a spec has no Status that ends it
+                problems.append({"file": file, "cite": cite, "reason": "line citation in a checked doc: cite a symbol"})
+                continue
             why = ok and line_warn(md, target)
             if why:
                 warnings.append({"file": file, "cite": cite, "reason": why})

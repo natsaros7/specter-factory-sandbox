@@ -1,5 +1,7 @@
 # Playbook: setup
 
+Owner: Planner
+
 The agent learns the project, interviews the user only where the code can't answer, and builds `.specs/`.
 
 **Run on:** the strongest model you have (it is planning work). **Resumable:** progress is kept in
@@ -21,6 +23,23 @@ Never ask a question that already has an answer there.
 5. **Ask well.** Ask at most 5 questions per round, in chat, and wait for the answer. Each question carries
    (a) why you ask, (b) what changes depending on the answer, and (c) your best guess as the default:
    "Reply `ok` to accept the defaults". Record answers immediately.
+
+## A repository with no code yet
+
+Setup still runs, with less to find (#541). Where a phase below needs code, do this instead:
+
+- **Phase 0:** with no commit, `git rev-parse` fails: write `grounded: no commit yet on <branch>, <date>`. Once GO.md's
+  Step 6 commit exists, put its short sha there (`refresh.md` grounds against it).
+- **Phases 1 and 2:** one Facts row, `Empty repository: no code` (evidence: `git ls-files` lists no source file, none at
+  all before the first commit, and `git status --short` shows only the installer's files). No domains yet: the first
+  feature that adds a deployable adds its domain.
+- **Phase 3:** in place of the questions about what exists, ask what the system will do and for whom (it becomes the
+  Overview of `system/architecture.md`). Q4: there is no build yet, so the Gates table starts with the spec lint row
+  alone, and the first feature's gate task adds the build and test rows.
+- **Phase 5:** write the router, `system/architecture.md` (the Overview; no domain row or diagram until a component exists),
+  `steering/spec-rules.md` and `steering/code-standards.md`. Leave out `system/data-flows.md` and the router's domain and
+  flow rows until there is something to describe. Replace every `<…>` you keep with a value or `none yet`.
+- **First feature:** its Why cites the empty tree (`git ls-files`) where a `path:line` would go.
 
 ## Phase 0: Orient (no questions yet)
 
